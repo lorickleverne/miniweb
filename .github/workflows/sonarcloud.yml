@@ -5,6 +5,7 @@ on:
       - master
   pull_request:
     types: [opened, synchronize, reopened]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -29,8 +30,17 @@ jobs:
           restore-keys: ${{ runner.os }}-sonar
       - name: Install Build Wrapper
         uses: SonarSource/sonarqube-scan-action/install-build-wrapper@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
-      - name: Build miniweb under Build Wrapper
-        run: build-wrapper-linux-x86-64 --out-dir ${{ env.BUILD_WRAPPER_OUT_DIR }} make
+      - name: Build under Build Wrapper (same files as the reference project)
+        run: |
+          build-wrapper-linux-x86-64 --out-dir ${{ env.BUILD_WRAPPER_OUT_DIR }} bash -c '
+            make -k all || true
+            for f in httpclient.c processpil.c crc32.c mpd.c httpmin.c httpvod.c; do
+              gcc -c -DHAS_POSIX_TIMERS -I. -o /tmp/extra.o "$f" || true
+            done
+            for f in httpserial.cpp libctb/src/*.cpp libctb/src/linux/*.cpp; do
+              g++ -c -Ilibctb/include -I. -o /tmp/extra.o "$f" || true
+            done
+          '
       - name: SonarQube Scan
         uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
         env:
