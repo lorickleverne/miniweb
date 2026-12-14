@@ -1,39 +1,37 @@
-name: SonarQube Cloud (CI analysis with build)
-
+name: SonarQube
 on:
   push:
-    branches: [master]
-  workflow_dispatch:
+    branches:
+      - master
+  pull_request:
+    types: [opened, synchronize, reopened]
 
 permissions:
   contents: read
 
 jobs:
-  sonarqube:
-    name: Build and analyse with SonarQube Cloud
+  build:
+    name: Analyze
+    # ubuntu instead of windows: miniweb's Makefile and build-wrapper-linux need Linux
     runs-on: ubuntu-latest
     env:
       BUILD_WRAPPER_OUT_DIR: bw-output
     steps:
-      - name: Checkout (full history for accurate blame)
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
-          fetch-depth: 0
+          fetch-depth: 0  # Shallow clones should be disabled for a better relevancy of analysis
           persist-credentials: false
-
-      - name: Install SonarQube Build Wrapper
+      - name: Cache SonarQube packages
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.sonar/cache
+          key: ${{ runner.os }}-sonar
+          restore-keys: ${{ runner.os }}-sonar
+      - name: Install Build Wrapper
         uses: SonarSource/sonarqube-scan-action/install-build-wrapper@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
-
-      - name: Build under Build Wrapper
+      - name: Build miniweb under Build Wrapper
         run: build-wrapper-linux-x86-64 --out-dir ${{ env.BUILD_WRAPPER_OUT_DIR }} make
-
-      - name: SonarQube Cloud scan
+      - name: SonarQube Scan
         uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
         env:
           SONAR_TOKEN: ${{ secrets.MINI_WEB }}
-        with:
-          args: >
-            -Dsonar.organization=lorickleverne
-            -Dsonar.projectKey=lorickleverne_miniweb
-            -Dsonar.cfamily.compile-commands=${{ env.BUILD_WRAPPER_OUT_DIR }}/compile_commands.json
-            -Dsonar.exclusions=bw-output/**
