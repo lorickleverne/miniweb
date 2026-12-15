@@ -121,8 +121,12 @@ int uh7Zip(UrlHandlerParam* param)
 	if (!p) return 0;
 	filename = p + 1;
 	*p = 0;
-	path = (char*)malloc(strlen(req->pucPath) + strlen(hp->pchWebPath) + 5);
-	sprintf(path, "%s/%s.7z", hp->pchWebPath, req->pucPath);
+	{
+		size_t size = strlen(req->pucPath) + strlen(hp->pchWebPath) + 5;
+		path = (char*)malloc(size);
+		if (!path) { *p = '/'; return 0; }
+		snprintf(path, size, "%s/%s.7z", hp->pchWebPath, req->pucPath);
+	}
 	*p = '/';
 
 	if (!IsFileExist(path)) {

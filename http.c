@@ -810,10 +810,10 @@ int _mwBuildHttpHeader(HttpParam* hp, HttpSocket *phsSocket, time_t contentDateT
 		p+=snprintf(p, end - p,"Content-Length: %lld\r\n", (long long)phsSocket->response.contentLength);
 	}
 	if (phsSocket->flags & FLAG_CHUNK) {
-		p += sprintf(p, "Transfer-Encoding: chunked\r\n");
+		p += snprintf(p, end - p, "Transfer-Encoding: chunked\r\n");
 	}
 	if (phsSocket->response.statusCode == 301 || phsSocket->response.statusCode == 307) {
-		p += sprintf(p, "Location: %s\r\n", phsSocket->pucData);
+		p += snprintf(p, end - p, "Location: %s\r\n", phsSocket->pucData);
 	}
 	strcpy(p, "\r\n");
 	return (int)(p- buffer + 2);
@@ -992,7 +992,10 @@ int _mwBasicAuthorizationHandlers(HttpParam* hp, HttpSocket* phsSocket)
 		if (strncmp(path, pah->pchUrlPrefix, strlen(pah->pchUrlPrefix)) != 0) continue;
 
 		if (pah->pchUsername == NULL || *pah->pchUsername == '\0' ||
-			pah->pchPassword == NULL || *pah->pchPassword == '\0') continue;
+			pah->pchPassword == NULL || *pah->pchPassword == '\0') {
+			ret = AUTH_FAILED;  /* fail closed: a protected path with no credentials is never public */
+			break;
+		}
 
 		if (*pah->pchAuthString == '\0') {
 				if (_mwGetBaisAuthorization(pah->pchUsername, pah->pchPassword, pah->pchAuthString) != 0) continue;
@@ -1487,11 +1490,14 @@ int hpf(HttpSocket* s, const char *fmt, ...) {
 		if (!ISFLAGSET(s, FLAG_TO_FREE)) {
 			//first time expanding
 			char *tmp = malloc(s->bufferSize);
+			if (!tmp) return -1;
 			memcpy(tmp, s->pucData, s->dataLength);
 			s->pucData = tmp;
 			SETFLAG(s, FLAG_TO_FREE);
 		} else {
-			s->pucData = realloc(s->pucData, s->bufferSize);
+			char *tmp = realloc(s->pucData, s->bufferSize);
+			if (!tmp) return -1;  /* keep the old buffer valid instead of losing it */
+			s->pucData = tmp;
 		}
 		s->ptr = s->pucData;
 		DBG("Buffer expanded to %d bytes\n", s->bufferSize);
@@ -1634,7 +1640,10 @@ int _mwListDirectory(HttpSocket* phsSocket, char* dir)
 {
 	char disp_path[512] = {0};
 	strncpy(disp_path, phsSocket->request.pucPath, 511);
-	if (strchr(disp_path, '?')) *strchr(disp_path, '?') = 0;  // remove sort args
+	{
+		char *q = strchr(disp_path, '?');
+		if (q) *q = 0;  // remove sort args
+	}
 	if (disp_path[0]) disp_path[strlen(disp_path) - 1] = 0;  // remove trailing '/'
 	hp_init(phsSocket);
 	hpf(phsSocket, "<html><head><meta charset='utf-8'/><title><noscript>/%s</noscript></title><style>\n"
@@ -1737,7 +1746,7 @@ int _mwStartSendFile2(HttpParam* hp, HttpSocket* phsSocket, const char* rootPath
 #endif
 #ifndef WINCE
 	} else if ((phsSocket->flags & FLAG_DATA_FD) && phsSocket->fd > 0) {
-		strcpy(hfp.cFilePath, phsSocket->request.pucPath);
+		snprintf(hfp.cFilePath, sizeof(hfp.cFilePath), "%s", phsSocket->request.pucPath);
 		hfp.pchExt = strrchr(hfp.cFilePath, '.');
 		if (hfp.pchExt) hfp.pchExt++;
 		st.st_mtime = 0;
@@ -2119,6 +2128,7 @@ int _mwSubstVariables(HttpParam* hp, char* pchData, int iLength, int* piBytesUse
 	int lastpos,pos=0,used=0;
 	SubstParam sp;
 	int iValueBytes;
+	*piBytesUsed = iLength;  /* defined on every path, including the early return */
 	if (!hp->pfnSubst) return -1;
     DBG("_SubstVariables input len %d\n",iLength);
 	iLength--;
@@ -2354,7 +2364,9 @@ int _mwParseHttpHeader(HttpSocket* phsSocket)
 				buf[1] = '-';
 				p += _mwGrabToken(p ,'\r', buf + 2, sizeof(buf) - 2);
 				phsSocket->pxMP = calloc(1, sizeof(HttpMultipart));
-				strcpy(phsSocket->pxMP->pchBoundaryValue, buf);
+				if (!phsSocket->pxMP) return -1;
+				/* bounded copy: the boundary comes from the client and can be longer than the field (CWE-787) */
+				snprintf(phsSocket->pxMP->pchBoundaryValue, sizeof(phsSocket->pxMP->pchBoundaryValue), "%s", buf);
 			} else {
 				for (; *p != '\r'; p++) {
 					if (_mwStrHeadMatch(&p, "; filename=")) {
