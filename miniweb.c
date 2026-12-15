@@ -68,7 +68,9 @@ UrlHandler urlHandlerList[]={
 
 #ifndef DISABLE_BASIC_WWWAUTH
 AuthHandler authHandlerList[]={
-	{"stats", "user", "pass", "group=admin", ""},
+	/* no hard-coded credentials (CWE-798): set from MW_STATS_USER / MW_STATS_PASS in main().
+	   If they are not set, /stats stays locked (the auth handler fails closed). */
+	{"stats", NULL, NULL, "group=admin", ""},
 	{NULL}
 };
 #endif
@@ -121,9 +123,16 @@ int DefaultWebFileUploadCallback(HttpMultipart *pxMP, OCTET *poData, size_t dwDa
 		return 0;
 	}
 	if (!*fd) {
-		char filename[256];
-		snprintf(filename, sizeof(filename), "%s/%s", httpParam.pchWebPath, pxMP->pchFilename);
-		*fd = open(filename, O_CREAT | O_TRUNC | O_RDWR | O_BINARY, 0);
+		char filename[MAX_PATH];
+		int n;
+		/* the upload name comes from the client: refuse any path component (CWE-22) */
+		if (!pxMP->pchFilename[0] || strchr(pxMP->pchFilename, '/') || strchr(pxMP->pchFilename, '\\') ||
+		    strstr(pxMP->pchFilename, ".."))
+			return -1;
+		n = snprintf(filename, sizeof(filename), "%s/%s", httpParam.pchWebPath, pxMP->pchFilename);
+		if (n < 0 || n >= (int)sizeof(filename))  /* refuse instead of truncating */
+			return -1;
+		*fd = open(filename, O_CREAT | O_TRUNC | O_RDWR | O_BINARY, 0600);
 	}
 	if (*fd <= 0) return -1;
 	if (write(pxMP->fd, poData, dwDataChunkSize) < 0) {
@@ -208,7 +217,12 @@ void MiniWebQuit(int arg) {
 	static int quitting = 0;
 	if (quitting) return;
 	quitting = 1;
-	printf("\nCaught signal (%d). Shutting down...\n", arg);
+	{
+		/* only async-signal-safe calls in a signal handler (CWE-479): write(), not printf() */
+		static const char msg[] = "\nCaught signal. Shutting down...\n";
+		(void)arg;
+		if (write(STDOUT_FILENO, msg, sizeof(msg) - 1) < 0) { /* nothing useful to do */ }
+	}
 	Shutdown(onShutdown, 0);  // tell the server to shutdown but don't wait for it.
 #ifdef HAS_POSIX_TIMERS
 	killIn(SHUTDOWN_TIMEOUT_MS);
@@ -315,6 +329,8 @@ int cc_main(int argc,char* argv[])
 	httpParam.httpPort = 80;
 	httpParam.pchWebPath[0] = '\0';  // filled below if no -r argument is given
 #ifndef DISABLE_BASIC_WWWAUTH
+	authHandlerList[0].pchUsername = getenv("MW_STATS_USER");
+	authHandlerList[0].pchPassword = getenv("MW_STATS_PASS");
 	httpParam.pxAuthHandler = authHandlerList;
 #endif
 	httpParam.pxUrlHandler=urlHandlerList;

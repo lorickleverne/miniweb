@@ -181,7 +181,7 @@ int httpRequest(HTTP_REQUEST* param, const char* url)
 				bytes += sizeof(MULTIPART_BOUNDARY) - 1 + 6;
 			}
 			bytes += sizeof(MULTIPART_BOUNDARY) - 1 + 6;
-			snprintf(param->header, MAX_HEADER_SIZE + 1, HTTP_POST_MULTIPART_HEADER, path, param->hostname, MULTIPART_BOUNDARY, bytes, headerAddition);
+			snprintf(param->header, MAX_HEADER_SIZE + 1, HTTP_POST_MULTIPART_HEADER, path, param->hostname, MULTIPART_BOUNDARY, (int)bytes, headerAddition);
 			} break;
 		}
 	} else {
@@ -192,7 +192,10 @@ int httpRequest(HTTP_REQUEST* param, const char* url)
 		} else {
 			strcpy(p,"\r\n");
 		}
-		snprintf(param->header, MAX_HEADER_SIZE + 1, HTTP_GET_HEADER, path, "close", param->hostname, tokenRange);
+		/* the format expects method, path, version, connection, host, extra: 2 arguments were missing
+		   and "close" was read as an int (undefined behaviour, CWE-685) */
+		snprintf(param->header, MAX_HEADER_SIZE + 1, HTTP_GET_HEADER, "GET",
+			path, param->httpVer, "close", param->hostname, tokenRange);
 	}
 	
 	do {

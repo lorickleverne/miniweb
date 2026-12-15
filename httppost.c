@@ -212,9 +212,16 @@ int _mwProcessMultipartPost(HttpParam *httpParam, HttpSocket* phsSocket, BOOL fN
 
       // Is peer authenticated to post this var?
 	  if (_mwCheckAuthentication(httpParam, phsSocket)) {
+        char *pchName;
 
-        pxMP->pp.stParams[pxMP->pp.iNumParams].pchParamName = (char*)calloc(pchEnd-pchStart+1, sizeof(char));
-        memcpy(pxMP->pp.stParams[pxMP->pp.iNumParams].pchParamName, pchStart, pchEnd-pchStart);
+        /* bounds: never write past stParams[MAXPOSTPARAMS] (CWE-129) */
+        if (pxMP->pp.iNumParams >= MAXPOSTPARAMS || pchEnd == NULL) {
+          DBG("Too many or malformed multipart variables on socket %d\n", phsSocket->socket);
+          break;
+        }
+        pchName = (char*)calloc(pchEnd-pchStart+1, sizeof(char));
+        if (!pchName) break;
+        memcpy(pchName, pchStart, pchEnd-pchStart);
 
         if (pchFilename!=NULL) {
           // use filename as var value
@@ -224,10 +231,19 @@ int _mwProcessMultipartPost(HttpParam *httpParam, HttpSocket* phsSocket, BOOL fN
           // use data as var value
           pchStart=strstr(pchEnd, HTTP_HEADER_END);
 		  if (pchStart) pchStart += 4;
-          pchEnd=strstr(pchStart,"\r\n");
+          pchEnd = pchStart ? strstr(pchStart,"\r\n") : NULL;  /* CWE-476 */
         }
 
-        pxMP->pp.stParams[pxMP->pp.iNumParams].pchParamValue = calloc(pchEnd-pchStart+1, sizeof(char));  
+        if (pchStart == NULL || pchEnd == NULL) {
+          free(pchName);  /* no leak on malformed input (CWE-401) */
+          break;
+        }
+        pxMP->pp.stParams[pxMP->pp.iNumParams].pchParamValue = calloc(pchEnd-pchStart+1, sizeof(char));
+        if (!pxMP->pp.stParams[pxMP->pp.iNumParams].pchParamValue) {
+          free(pchName);
+          break;
+        }
+        pxMP->pp.stParams[pxMP->pp.iNumParams].pchParamName = pchName;
         memcpy(pxMP->pp.stParams[pxMP->pp.iNumParams].pchParamValue, pchStart, 
                pchEnd-pchStart);
 
